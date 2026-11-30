@@ -102,6 +102,14 @@ const FinanceContext = createContext<FinanceContextValue | null>(null);
 
 export function FinanceProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
+  return (
+    <FinanceSessionProvider key={session?.user.id ?? "signed-out"}>
+      {children}
+    </FinanceSessionProvider>
+  );
+}
+
+function FinanceSessionProvider({ children }: PropsWithChildren) {
   const [snapshot, setSnapshot] = useState<FinanceSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -150,9 +158,6 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    setSnapshot(null);
-    setLoading(true);
-    setError("");
 
     async function initialize() {
       try {
@@ -174,7 +179,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     return () => {
       active = false;
     };
-  }, [session?.user.id, loadVersion, loadSnapshot]);
+  }, [loadVersion, loadSnapshot]);
 
   const clearError = useCallback(() => setError(""), []);
   const reload = useCallback(() => {
