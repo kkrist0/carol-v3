@@ -7,12 +7,14 @@ import {
   Text,
   View,
 } from "react-native";
+import { useRouter } from "expo-router";
 import { useFinance } from "./FinanceProvider";
 import { currencyForState, formatMoney } from "./format";
 import { createAccountId, type Account } from "./model";
 import { AccountFormModal, type AccountDraft } from "./components/AccountFormModal";
 
 export function AccountsScreen() {
+  const router = useRouter();
   const {
     state,
     accountBalances,
@@ -56,22 +58,31 @@ export function AccountsScreen() {
     <>
       <ScrollView contentContainerStyle={styles.page}>
         <View style={styles.heading}>
-          <View>
+          <View style={styles.headingCopy}>
             <Text style={styles.eyebrow}>PATRIMONIO</Text>
-            <Text style={styles.title}>Conti</Text>
+            <Text style={styles.title}>Dove vivono i tuoi soldi</Text>
             <Text style={styles.caption}>Gestisci i conti e i saldi collegati ai tuoi movimenti</Text>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            disabled={saving}
-            onPress={() => {
-              setEditingAccount(null);
-              setFormVisible(true);
-            }}
-            style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed, saving && styles.disabled]}
-          >
-            <Text style={styles.primaryButtonText}>+ Nuovo conto</Text>
-          </Pressable>
+          <View style={styles.headingActions}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: "/transactions", params: { create: "transfer" } })}
+              style={({ pressed }) => [styles.transferButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.transferButtonText}>⇄ Trasferisci</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={saving}
+              onPress={() => {
+                setEditingAccount(null);
+                setFormVisible(true);
+              }}
+              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed, saving && styles.disabled]}
+            >
+              <Text style={styles.primaryButtonText}>+ Nuovo</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.totalCard}>
@@ -210,10 +221,20 @@ const styles = StyleSheet.create({
   },
   heading: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 16,
     marginBottom: 22,
+  },
+  headingCopy: {
+    flex: 1,
+    minWidth: 170,
+  },
+  headingActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
   },
   eyebrow: {
     color: "#8B9DF9",
@@ -223,7 +244,7 @@ const styles = StyleSheet.create({
   },
   title: {
     color: "#F8FAFC",
-    fontSize: 27,
+    fontSize: 24,
     fontWeight: "800",
     marginTop: 6,
   },
@@ -243,6 +264,19 @@ const styles = StyleSheet.create({
     color: "#0D1422",
     fontSize: 12,
     fontWeight: "800",
+  },
+  transferButton: {
+    minHeight: 42,
+    justifyContent: "center",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#465475",
+    paddingHorizontal: 10,
+  },
+  transferButtonText: {
+    color: "#D6DEFA",
+    fontSize: 10,
+    fontWeight: "700",
   },
   pressed: {
     opacity: 0.82,

@@ -1,6 +1,12 @@
 import type { FinanceState } from "./model";
 
-const CURRENCIES = new Set(["EUR", "USD", "CHF", "GBP"]);
+const CURRENCY_RATES: Record<string, number> = {
+  EUR: 1,
+  USD: 1.08,
+  CHF: 0.96,
+  GBP: 0.85,
+};
+const CURRENCIES = new Set(Object.keys(CURRENCY_RATES));
 
 export function currencyForState(state: FinanceState): string {
   const currency = state.settings.currency;
@@ -8,6 +14,11 @@ export function currencyForState(state: FinanceState): string {
 }
 
 export function formatMoney(amount: number, currency: string): string {
+  const rate = CURRENCY_RATES[currency] ?? 1;
+  return formatNativeMoney(amount * rate, currency);
+}
+
+export function formatNativeMoney(amount: number, currency: string): string {
   return new Intl.NumberFormat("it-IT", {
     style: "currency",
     currency,

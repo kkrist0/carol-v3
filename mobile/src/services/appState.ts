@@ -50,6 +50,9 @@ export async function saveAppState(
     "goals",
     "recurringPayments",
     "credits",
+    "trips",
+    "tripExpenses",
+    "wishlist",
   ]);
   for (const [key, value] of Object.entries(data)) {
     if (!normalizedKeys.has(key)) profileData[key] = value;

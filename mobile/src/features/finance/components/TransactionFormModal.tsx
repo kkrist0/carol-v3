@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -19,6 +19,8 @@ interface TransactionFormModalProps {
   saving: boolean;
   accounts: Account[];
   categories: Category[];
+  initialType?: "spesa" | "entrata" | "trasferimento";
+  transaction?: Transaction | null;
   onClose: () => void;
   onSave: (transaction: Transaction) => Promise<boolean>;
 }
@@ -28,30 +30,37 @@ export function TransactionFormModal({
   saving,
   accounts,
   categories,
+  initialType = "spesa",
+  transaction = null,
   onClose,
   onSave,
 }: TransactionFormModalProps) {
-  const [type, setType] = useState<"spesa" | "entrata">("spesa");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [category, setCategory] = useState("");
-  const [subcategory, setSubcategory] = useState("");
-  const [accountId, setAccountId] = useState("");
-  const [date, setDate] = useState(todayISO());
-  const [method, setMethod] = useState("Carta");
+  const [type, setType] = useState<"spesa" | "entrata" | "trasferimento">(() =>
+    transaction?.tipo === "entrata" || transaction?.tipo === "trasferimento"
+      ? transaction.tipo
+      : initialType,
+  );
+  const [amount, setAmount] = useState(() => transaction ? String(transaction.importo) : "");
+  const [note, setNote] = useState(() => transaction?.note ?? "");
+  const [category, setCategory] = useState(() => transaction?.categoria ?? "");
+  const [subcategory, setSubcategory] = useState(() => transaction?.sottocategoria ?? "");
+  const [accountId, setAccountId] = useState(() =>
+    accounts.some((account) => account.id === transaction?.conto)
+      ? transaction?.conto ?? ""
+      : accounts[0]?.id ?? "",
+  );
+  const [destinationAccountId, setDestinationAccountId] = useState(() => {
+    const destination = transaction?.contoDest;
+    return typeof destination === "string" && accounts.some((account) => account.id === destination)
+      ? destination
+      : "";
+  });
+  const [date, setDate] = useState(() => transaction?.data ?? todayISO());
+  const [method, setMethod] = useState(() => transaction?.metodo ?? "Carta");
   const [formError, setFormError] = useState("");
   const selectedCategory = categories.find(
     (item) => item.nome.toLocaleLowerCase() === category.trim().toLocaleLowerCase(),
   );
-
-  useEffect(() => {
-    if (!visible) return;
-    setAccountId((selected) =>
-      accounts.some((account) => account.id === selected)
-        ? selected
-        : accounts[0]?.id ?? "",
-    );
-  }, [visible, accounts]);
 
   function close() {
     if (saving) return;
@@ -61,6 +70,7 @@ export function TransactionFormModal({
     setCategory("");
     setSubcategory("");
     setAccountId(accounts[0]?.id ?? "");
+    setDestinationAccountId("");
     setDate(todayISO());
     setType("spesa");
     setMethod("Carta");
@@ -88,18 +98,24 @@ export function TransactionFormModal({
       setFormError("Inserisci una data valida nel formato AAAA-MM-GG.");
       return;
     }
+    if (type === "trasferimento" && (!destinationAccountId || destinationAccountId === accountId)) {
+      setFormError("Seleziona due conti diversi per il trasferimento.");
+      return;
+    }
 
     const saved = await onSave({
-      id: createTransactionId(),
+      ...transaction,
+      id: transaction?.id ?? createTransactionId(),
       data: date,
       tipo: type,
       importo: parsedAmount,
-      categoria: category.trim() || null,
-      sottocategoria: subcategory,
+      categoria: type === "trasferimento" ? null : category.trim() || null,
+      sottocategoria: type === "trasferimento" ? "" : subcategory,
       conto: accountId,
+      contoDest: type === "trasferimento" ? destinationAccountId : "",
       metodo: method.trim(),
       note: note.trim(),
-      tags: [],
+      tags: transaction?.tags ?? [],
     });
 
     if (saved) close();
@@ -121,8 +137,8 @@ export function TransactionFormModal({
           <ScrollView keyboardShouldPersistTaps="handled">
             <View style={styles.heading}>
               <View>
-                <Text style={styles.eyebrow}>NUOVO DATO</Text>
-                <Text style={styles.title}>Aggiungi movimento</Text>
+                <Text style={styles.eyebrow}>{transaction ? "MODIFICA DATO" : "NUOVO DATO"}</Text>
+                <Text style={styles.title}>{transaction ? "Modifica movimento" : "Aggiungi movimento"}</Text>
               </View>
               <Pressable accessibilityRole="button" onPress={close} style={styles.closeButton}>
                 <Text style={styles.closeText}>×</Text>
@@ -132,6 +148,7 @@ export function TransactionFormModal({
             <View style={styles.typeRow}>
               <TypeButton active={type === "spesa"} label="Spesa" onPress={() => setType("spesa")} />
               <TypeButton active={type === "entrata"} label="Entrata" onPress={() => setType("entrata")} />
+              <TypeButton active={type === "trasferimento"} label="Trasferimento" onPress={() => setType("trasferimento")} />
             </View>
 
             <Field label="IMPORTO">
@@ -154,7 +171,7 @@ export function TransactionFormModal({
                 value={note}
               />
             </Field>
-            <Field label="CONTO">
+            <Field label={type === "trasferimento" ? "DA CONTO" : "CONTO"}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChoices}>
                 <TypeButton active={!accountId} label="Non associato" onPress={() => setAccountId("")} />
                 {accounts.map((account) => (
@@ -170,7 +187,21 @@ export function TransactionFormModal({
                 <Text style={styles.accountHint}>Puoi associare il movimento a un conto dopo averne creato uno.</Text>
               )}
             </Field>
-            <Field label="CATEGORIA">
+            {type === "trasferimento" ? (
+              <Field label="A CONTO">
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChoices}>
+                  {accounts.filter((account) => account.id !== accountId).map((account) => (
+                    <TypeButton
+                      key={account.id}
+                      active={destinationAccountId === account.id}
+                      label={`${account.icona} ${account.nome}`}
+                      onPress={() => setDestinationAccountId(account.id)}
+                    />
+                  ))}
+                </ScrollView>
+              </Field>
+            ) : null}
+            {type !== "trasferimento" ? <Field label="CATEGORIA">
               <TextInput
                 onChangeText={(value) => {
                   setCategory(value);
@@ -221,7 +252,7 @@ export function TransactionFormModal({
                   ))}
                 </ScrollView>
               ) : null}
-            </Field>
+            </Field> : null}
             <View style={styles.splitFields}>
               <View style={styles.splitField}>
                 <Field label="DATA">
@@ -259,7 +290,9 @@ export function TransactionFormModal({
                 onPress={() => void submit()}
                 style={({ pressed }) => [styles.submit, pressed && styles.pressed, saving && styles.disabled]}
               >
-                <Text style={styles.submitText}>{saving ? "Salvataggio…" : "Salva movimento"}</Text>
+                <Text style={styles.submitText}>
+                  {saving ? "Salvataggio…" : transaction ? "Salva modifiche" : "Salva movimento"}
+                </Text>
               </Pressable>
             </View>
           </ScrollView>

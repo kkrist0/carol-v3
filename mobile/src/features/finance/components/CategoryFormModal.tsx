@@ -19,11 +19,13 @@ export interface CategoryDraft {
   colore: string;
   gruppi: string[];
   sottocategorie: string[];
+  budget: string;
 }
 
 interface CategoryFormModalProps {
   visible: boolean;
   category: Category | null;
+  initialBudget?: number;
   groups: string[];
   saving: boolean;
   onClose: () => void;
@@ -36,6 +38,7 @@ const CATEGORY_COLORS = ["#8B9DF9", "#A78BFA", "#F472B6", "#FB7185", "#38BDF8", 
 export function CategoryFormModal({
   visible,
   category,
+  initialBudget,
   groups,
   saving,
   onClose,
@@ -47,20 +50,25 @@ export function CategoryFormModal({
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
   const [subcategories, setSubcategories] = useState<string[]>([]);
   const [subcategoryInput, setSubcategoryInput] = useState("");
+  const [budget, setBudget] = useState("");
   const [formError, setFormError] = useState("");
 
   useEffect(() => {
     if (!visible) return;
-    setName(category?.nome ?? "");
-    setIcon(category?.icona ?? "✨");
-    setColor(category?.colore ?? CATEGORY_COLORS[0]);
-    setSelectedGroups(
-      category?.gruppi.length ? category.gruppi : groups[0] ? [groups[0]] : [],
-    );
-    setSubcategories(category ? [...category.sottocategorie] : []);
-    setSubcategoryInput("");
-    setFormError("");
-  }, [visible, category, groups]);
+    const timer = setTimeout(() => {
+      setName(category?.nome ?? "");
+      setIcon(category?.icona ?? "✨");
+      setColor(category?.colore ?? CATEGORY_COLORS[0]);
+      setSelectedGroups(
+        category?.gruppi.length ? category.gruppi : groups[0] ? [groups[0]] : [],
+      );
+      setSubcategories(category ? [...category.sottocategorie] : []);
+      setSubcategoryInput("");
+      setBudget(initialBudget === undefined ? "" : String(initialBudget));
+      setFormError("");
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [visible, category, groups, initialBudget]);
 
   function toggleGroup(group: string) {
     setSelectedGroups((current) =>
@@ -92,6 +100,11 @@ export function CategoryFormModal({
       setFormError("Inserisci un colore esadecimale valido, ad esempio #8B9DF9.");
       return;
     }
+    const normalizedBudget = budget.trim().replace(",", ".");
+    if (normalizedBudget && (!Number.isFinite(Number(normalizedBudget)) || Number(normalizedBudget) <= 0)) {
+      setFormError("Il budget mensile deve essere un importo maggiore di zero.");
+      return;
+    }
     setFormError("");
     await onSave({
       nome: normalizedName,
@@ -99,6 +112,7 @@ export function CategoryFormModal({
       colore: color,
       gruppi: selectedGroups,
       sottocategorie: subcategories,
+      budget: normalizedBudget,
     });
   }
 
@@ -242,6 +256,18 @@ export function CategoryFormModal({
                   <Text style={styles.addButtonText}>Aggiungi</Text>
                 </Pressable>
               </View>
+            </Field>
+
+            <Field label="BUDGET MENSILE (FACOLTATIVO)">
+              <TextInput
+                editable={!saving}
+                keyboardType="decimal-pad"
+                onChangeText={setBudget}
+                placeholder="Es. 150"
+                placeholderTextColor="#68758B"
+                style={styles.input}
+                value={budget}
+              />
             </Field>
 
             {formError ? <Text style={styles.error}>{formError}</Text> : null}

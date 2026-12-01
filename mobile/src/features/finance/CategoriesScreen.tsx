@@ -10,12 +10,23 @@ import {
 } from "react-native";
 import { useFinance } from "./FinanceProvider";
 import { createCategoryId, type Category } from "./model";
+import { currencyForState, formatMoney } from "./format";
 import { CategoryFormModal, type CategoryDraft } from "./components/CategoryFormModal";
 
 export function CategoriesScreen() {
-  const { state, saveCategory, removeCategory, createGroup, removeGroup, saving } = useFinance();
+  const {
+    state,
+    saveCategory,
+    removeCategory,
+    createGroup,
+    removeGroup,
+    saveBudget,
+    removeBudget,
+    saving,
+  } = useFinance();
   const [formVisible, setFormVisible] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [failedBudget, setFailedBudget] = useState<number | undefined>();
   const [newGroup, setNewGroup] = useState("");
   const [groupError, setGroupError] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Category | null>(null);
@@ -29,9 +40,18 @@ export function CategoriesScreen() {
       })),
     [state?.categories, state?.groups],
   );
+  const usageByCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const transaction of state?.transactions ?? []) {
+      if (!transaction.categoria) continue;
+      counts.set(transaction.categoria, (counts.get(transaction.categoria) ?? 0) + 1);
+    }
+    return counts;
+  }, [state?.transactions]);
   const ungroupedCategories = state?.categories.filter((category) => !category.gruppi.length) ?? [];
   if (!state) return null;
   const currentState = state;
+  const currency = currencyForState(currentState);
 
   async function saveDraft(draft: CategoryDraft): Promise<boolean> {
     const category: Category = {
@@ -48,11 +68,34 @@ export function CategoriesScreen() {
       sottocategorie: draft.sottocategorie,
     };
     const saved = await saveCategory(category);
-    if (saved) {
-      setFormVisible(false);
-      setEditingCategory(null);
+    if (!saved) return false;
+
+    const budgetKey = category.id;
+    const hasBudget = Object.prototype.hasOwnProperty.call(currentState.budgets, budgetKey);
+    const budgetAmount = draft.budget ? Number(draft.budget) : null;
+    let budgetSaved = true;
+    if (budgetAmount !== null) {
+      budgetSaved = await saveBudget(
+        budgetKey,
+        category.id,
+        "",
+        budgetAmount,
+        hasBudget,
+      );
+    } else if (hasBudget) {
+      budgetSaved = await removeBudget(budgetKey);
     }
-    return saved;
+
+    if (!budgetSaved) {
+      setEditingCategory(category);
+      setFailedBudget(budgetAmount ?? undefined);
+      return false;
+    }
+
+    setFormVisible(false);
+    setEditingCategory(null);
+    setFailedBudget(undefined);
+    return true;
   }
 
   async function detachCategory(category: Category, group: string): Promise<void> {
@@ -84,20 +127,30 @@ export function CategoriesScreen() {
     if (deleted) setPendingDelete(null);
   }
 
+  async function moveCategoryToEdge(category: Category, edge: "start" | "end"): Promise<void> {
+    const ordered = [...currentState.categories].sort((left, right) => left.ordine - right.ordine);
+    if (ordered.length < 2) return;
+    const currentIndex = ordered.findIndex((item) => item.id === category.id);
+    if (currentIndex < 0 || (edge === "start" && currentIndex === 0) || (edge === "end" && currentIndex === ordered.length - 1)) return;
+    const ordine = edge === "start" ? ordered[0].ordine - 1 : ordered[ordered.length - 1].ordine + 1;
+    await saveCategory({ ...category, ordine });
+  }
+
   return (
     <>
       <ScrollView contentContainerStyle={styles.page}>
         <View style={styles.heading}>
           <View style={styles.headingCopy}>
-            <Text style={styles.eyebrow}>STRUTTURA FINANZIARIA</Text>
-            <Text style={styles.title}>Categorie</Text>
-            <Text style={styles.caption}>Organizza movimenti, gruppi e sottocategorie</Text>
+            <Text style={styles.eyebrow}>CATEGORIE</Text>
+            <Text style={styles.title}>La tua struttura, le tue regole</Text>
+            <Text style={styles.caption}>Organizza gruppi e sottocategorie; usa le frecce per riordinare</Text>
           </View>
           <Pressable
             accessibilityRole="button"
             disabled={saving}
             onPress={() => {
               setEditingCategory(null);
+              setFailedBudget(undefined);
               setFormVisible(true);
             }}
             style={[styles.primaryButton, saving && styles.disabled]}
@@ -127,12 +180,17 @@ export function CategoriesScreen() {
                 <CategoryRow
                   key={category.id}
                   category={category}
+                  budgetLimit={currentState.budgets[category.id]}
+                  currency={currency}
+                  usageCount={usageByCategory.get(category.id) ?? 0}
                   disabled={saving}
                   onDelete={() => setPendingDelete(category)}
                   onEdit={() => {
                     setEditingCategory(category);
                     setFormVisible(true);
                   }}
+                  onMoveToStart={() => void moveCategoryToEdge(category, "start")}
+                  onMoveToEnd={() => void moveCategoryToEdge(category, "end")}
                   onRemoveFromGroup={() => void detachCategory(category, name)}
                 />
               ))
@@ -152,12 +210,17 @@ export function CategoriesScreen() {
               <CategoryRow
                 key={category.id}
                 category={category}
+                budgetLimit={currentState.budgets[category.id]}
+                currency={currency}
+                usageCount={usageByCategory.get(category.id) ?? 0}
                 disabled={saving}
                 onDelete={() => setPendingDelete(category)}
                 onEdit={() => {
                   setEditingCategory(category);
                   setFormVisible(true);
                 }}
+                onMoveToStart={() => void moveCategoryToEdge(category, "start")}
+                onMoveToEnd={() => void moveCategoryToEdge(category, "end")}
               />
             ))}
           </View>
@@ -192,10 +255,16 @@ export function CategoriesScreen() {
 
       <CategoryFormModal
         category={editingCategory}
+        initialBudget={
+          editingCategory
+            ? currentState.budgets[editingCategory.id] ?? failedBudget
+            : undefined
+        }
         groups={currentState.groups}
         onClose={() => {
           setFormVisible(false);
           setEditingCategory(null);
+          setFailedBudget(undefined);
         }}
         onSave={saveDraft}
         saving={saving}
@@ -242,15 +311,25 @@ export function CategoriesScreen() {
 
 function CategoryRow({
   category,
+  budgetLimit,
+  currency,
+  usageCount,
   disabled,
   onEdit,
   onDelete,
+  onMoveToStart,
+  onMoveToEnd,
   onRemoveFromGroup,
 }: {
   category: Category;
+  budgetLimit?: number;
+  currency: string;
+  usageCount: number;
   disabled: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  onMoveToStart: () => void;
+  onMoveToEnd: () => void;
   onRemoveFromGroup?: () => void;
 }) {
   return (
@@ -261,13 +340,25 @@ function CategoryRow({
       <View style={styles.categoryInfo}>
         <Text numberOfLines={1} style={styles.categoryName}>{category.nome}</Text>
         <Text style={styles.categoryMeta}>
-          {category.sottocategorie.length
-            ? `${category.sottocategorie.length} sottocategorie`
-            : "Nessuna sottocategoria"}
+          {[
+            category.sottocategorie.length
+              ? `${category.sottocategorie.length} sottocategorie`
+              : "Nessuna sottocategoria",
+            budgetLimit !== undefined ? `budget ${formatMoney(budgetLimit, currency)}` : null,
+            usageCount ? `${usageCount} movimenti` : "mai usata",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </Text>
       </View>
       <Pressable accessibilityRole="button" disabled={disabled} onPress={onEdit} style={styles.actionButton}>
         <Text style={styles.actionText}>Modifica</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Sposta ${category.nome} all'inizio`} disabled={disabled} onPress={onMoveToStart} style={styles.orderButton}>
+        <Text style={styles.orderText}>↑</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Sposta ${category.nome} alla fine`} disabled={disabled} onPress={onMoveToEnd} style={styles.orderButton}>
+        <Text style={styles.orderText}>↓</Text>
       </Pressable>
       {onRemoveFromGroup ? (
         <Pressable
@@ -351,6 +442,8 @@ const styles = StyleSheet.create({
   categoryMeta: { color: "#7F8AA3", fontSize: 10, marginTop: 3 },
   actionButton: { borderWidth: 1, borderColor: "#33415A", borderRadius: 8, paddingHorizontal: 9, paddingVertical: 7 },
   actionText: { color: "#CBD5E1", fontSize: 10, fontWeight: "700" },
+  orderButton: { width: 25, height: 29, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#33415A", borderRadius: 7 },
+  orderText: { color: "#A5B4FC", fontSize: 14, fontWeight: "800" },
   iconButton: { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 8 },
   deleteText: { color: "#FDA4AF", fontSize: 17, fontWeight: "700" },
   newGroupTitle: { color: "#E8EDF6", fontSize: 12, fontWeight: "700", marginBottom: 10 },

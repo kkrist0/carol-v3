@@ -10,6 +10,7 @@ import type {
   RecurringPayment,
   SavingsGoal,
   Transaction,
+  TransactionType,
 } from "../features/finance/model";
 import { todayISO } from "../features/finance/format";
 
@@ -26,7 +27,7 @@ type AccountRow = {
 
 type TransactionRow = {
   id: string;
-  transaction_type: Transaction["tipo"];
+  transaction_type: TransactionType;
   amount: number;
   transaction_date: string;
   account_id: string | null;
@@ -41,6 +42,24 @@ type TransactionRow = {
   deleted_at: string | null;
   extra: Json;
 };
+
+type TransactionWriteData = Pick<
+  TransactionRow,
+  | "id"
+  | "transaction_type"
+  | "amount"
+  | "transaction_date"
+  | "account_id"
+  | "destination_account_id"
+  | "category_id"
+  | "category_label"
+  | "subcategory_name"
+  | "subcategory_label"
+  | "payment_method"
+  | "note"
+  | "tags"
+  | "extra"
+>;
 
 type SavingsGoalRow = {
   id: string;
@@ -106,6 +125,11 @@ export interface MonthlyBudget {
   spent: number;
 }
 
+export interface MonthlyDashboard {
+  dashboard: DashboardSummary;
+  monthlyBudgets: MonthlyBudget[];
+}
+
 export interface FinanceReadModel {
   accounts: Account[];
   categories: Category[];
@@ -116,6 +140,7 @@ export interface FinanceReadModel {
   groups: string[];
   budgets: Record<string, number>;
   transactions: Transaction[];
+  trashedTransactions: Transaction[];
   accountBalances: Record<string, AccountBalance>;
   totalBalance: number;
   dashboard: DashboardSummary;
@@ -130,6 +155,7 @@ export async function loadFinanceReadModel(
   const [
     accountsResult,
     transactionsResult,
+    trashedTransactionsResult,
     categoriesResult,
     membershipsResult,
     subcategoriesResult,
@@ -149,6 +175,11 @@ export async function loadFinanceReadModel(
       .is("deleted_at", null)
       .order("transaction_date", { ascending: false })
       .order("created_at", { ascending: false }),
+    supabase
+      .from("transactions")
+      .select("*")
+      .not("deleted_at", "is", null)
+      .order("deleted_at", { ascending: false }),
     supabase.from("categories").select("id, name, icon, color, sort_order").order("sort_order"),
     supabase.from("category_group_memberships").select("category_id, group_name"),
     supabase
@@ -170,6 +201,9 @@ export async function loadFinanceReadModel(
   }
   if (transactionsResult.error) {
     throw new Error(`Lettura dei movimenti non riuscita: ${transactionsResult.error.message}`);
+  }
+  if (trashedTransactionsResult.error) {
+    throw new Error(`Lettura del cestino non riuscita: ${trashedTransactionsResult.error.message}`);
   }
   if (categoriesResult.error) {
     throw new Error(`Lettura delle categorie non riuscita: ${categoriesResult.error.message}`);
@@ -282,6 +316,9 @@ export async function loadFinanceReadModel(
     groups,
     budgets,
     transactions: (transactionsResult.data ?? []).map((row) => mapTransactionRow(row, categoryNames)),
+    trashedTransactions: (trashedTransactionsResult.data ?? []).map((row) =>
+      mapTransactionRow(row, categoryNames),
+    ),
     accountBalances,
     totalBalance,
     dashboard: {
@@ -292,6 +329,54 @@ export async function loadFinanceReadModel(
       ),
     },
     monthlyBudgets: (budgetsResult.data ?? []).map((budget) => ({
+      id: budget.budget_id,
+      categoryId: budget.category_id,
+      categoryLabel: budget.category_label,
+      categoryName: budget.category_name,
+      categoryIcon: budget.category_icon,
+      categoryColor: budget.category_color,
+      subcategory: budget.subcategory,
+      limit: budget.monthly_limit,
+      spent: budget.amount_spent,
+    })),
+  };
+}
+
+export async function loadMonthlyDashboard(
+  monthStart: string,
+  categories: Category[],
+): Promise<MonthlyDashboard> {
+  if (!/^\d{4}-\d{2}-01$/.test(monthStart)) {
+    throw new Error("Il riepilogo richiede il primo giorno del mese selezionato.");
+  }
+
+  const supabase = getSupabaseClient();
+  const [dashboardResult, budgetsResult] = await Promise.all([
+    supabase.rpc("get_my_finance_dashboard", { p_month_start: monthStart }),
+    supabase.rpc("get_my_monthly_budgets", { p_month_start: monthStart }),
+  ]);
+  if (dashboardResult.error) {
+    throw new Error(`Lettura del riepilogo mensile non riuscita: ${dashboardResult.error.message}`);
+  }
+  if (budgetsResult.error) {
+    throw new Error(`Lettura dei budget mensili non riuscita: ${budgetsResult.error.message}`);
+  }
+
+  const dashboard = dashboardResult.data?.[0];
+  if (!dashboard || !Array.isArray(dashboard.recent_transactions)) {
+    throw new Error("Il backend ha restituito un riepilogo mensile non valido.");
+  }
+
+  const categoryNames = new Map(categories.map((category) => [category.id, category.nome]));
+  return {
+    dashboard: {
+      income: dashboard.month_income,
+      expenses: dashboard.month_expenses,
+      recentTransactions: dashboard.recent_transactions.map((row) =>
+        mapTransactionJson(row, categoryNames),
+      ),
+    },
+    monthlyBudgets: budgetsResult.data.map((budget) => ({
       id: budget.budget_id,
       categoryId: budget.category_id,
       categoryLabel: budget.category_label,
@@ -538,6 +623,33 @@ export async function recordRecurringPayment(paymentId: string): Promise<void> {
 }
 
 export async function saveCredit(credit: Credit): Promise<void> {
+  const payload = getCreditPayload(credit);
+  const { error } = await getSupabaseClient().rpc("save_my_credit", {
+    p_credit: payload,
+  });
+  if (error) throw new Error(`Salvataggio del credito non riuscito: ${error.message}`);
+}
+
+export async function saveCredits(credits: Credit[]): Promise<void> {
+  if (!credits.length) throw new Error("Aggiungi almeno un credito.");
+  const payload = credits.map(getCreditPayload);
+  if (payload.length === 1) {
+    const { error } = await getSupabaseClient().rpc("save_my_credit", {
+      p_credit: payload[0],
+    });
+    if (error) throw new Error(`Salvataggio del credito non riuscito: ${error.message}`);
+    return;
+  }
+  const { error } = await getSupabaseClient().rpc("save_my_credits", {
+    p_credits: payload,
+  });
+  if (error?.code === "PGRST202") {
+    throw new Error("Per salvare crediti suddivisi tra più persone, applica la migration 20261201020000.");
+  }
+  if (error) throw new Error(`Salvataggio dei crediti non riuscito: ${error.message}`);
+}
+
+function getCreditPayload(credit: Credit): Json {
   const person = credit.persona.trim();
   if (!person) throw new Error("Inserisci il nome della persona.");
   if (!Number.isFinite(credit.importo) || credit.importo <= 0) {
@@ -550,16 +662,18 @@ export async function saveCredit(credit: Credit): Promise<void> {
     throw new Error("L’indirizzo email non è valido.");
   }
 
-  const payload: JsonRecord = { ...credit };
-  payload.persona = person;
-  payload.descrizione = credit.descrizione.trim();
-  payload.note = credit.note.trim();
-  payload.email = credit.email.trim();
-  payload.scadenza = credit.scadenza || null;
-  const { error } = await getSupabaseClient().rpc("save_my_credit", {
-    p_credit: payload,
-  });
-  if (error) throw new Error(`Salvataggio del credito non riuscito: ${error.message}`);
+  return {
+    id: credit.id,
+    persona: person,
+    importo: credit.importo,
+    riscosso: credit.riscosso,
+    descrizione: credit.descrizione.trim(),
+    scadenza: credit.scadenza || null,
+    note: credit.note.trim(),
+    movimentoId: credit.movimentoId,
+    email: credit.email.trim(),
+    contoRimborso: credit.contoRimborso,
+  };
 }
 
 export async function deleteCredit(creditId: string): Promise<void> {
@@ -700,6 +814,43 @@ export async function createTransaction(
   transaction: Transaction,
   categories: Category[],
 ): Promise<void> {
+  const transactionData = getTransactionWriteData(transaction, categories);
+  const supabase = getSupabaseClient();
+  const { data, error: userError } = await supabase.auth.getUser();
+  if (userError) {
+    throw new Error(`Verifica dell’account non riuscita: ${userError.message}`);
+  }
+  if (!data.user) throw new Error("È necessario accedere per salvare un movimento.");
+
+  const { error } = await supabase.from("transactions").insert({
+    user_id: data.user.id,
+    ...transactionData,
+    deleted_at: null,
+  });
+  if (error) throw new Error(`Salvataggio del movimento non riuscito: ${error.message}`);
+}
+
+export async function updateTransaction(
+  transaction: Transaction,
+  categories: Category[],
+): Promise<void> {
+  const transactionData = getTransactionWriteData(transaction, categories);
+  const { data, error } = await getSupabaseClient()
+    .from("transactions")
+    .update(transactionData)
+    .eq("id", transaction.id)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw new Error(`Aggiornamento del movimento non riuscito: ${error.message}`);
+  if (!data) throw new Error("Il movimento non esiste più o non è accessibile.");
+}
+
+function getTransactionWriteData(
+  transaction: Transaction,
+  categories: Category[],
+): TransactionWriteData {
   const transactionType = transaction.tipo;
   if (
     transactionType !== "spesa" &&
@@ -715,15 +866,7 @@ export async function createTransaction(
     throw new Error("La data del movimento non è valida.");
   }
 
-  const supabase = getSupabaseClient();
-  const { data, error: userError } = await supabase.auth.getUser();
-  if (userError) {
-    throw new Error(`Verifica dell’account non riuscita: ${userError.message}`);
-  }
-  if (!data.user) throw new Error("È necessario accedere per salvare un movimento.");
-
   const {
-    id,
     tipo,
     importo,
     data: transactionDate,
@@ -752,9 +895,8 @@ export async function createTransaction(
       ? sottocategoria
       : null;
 
-  const { error } = await supabase.from("transactions").insert({
-    user_id: data.user.id,
-    id,
+  return {
+    id: transaction.id,
     transaction_type: transactionType,
     amount: importo,
     transaction_date: transactionDate,
@@ -767,10 +909,8 @@ export async function createTransaction(
     payment_method: metodo,
     note,
     tags,
-    deleted_at: null,
     extra,
-  });
-  if (error) throw new Error(`Salvataggio del movimento non riuscito: ${error.message}`);
+  };
 }
 
 export async function softDeleteTransaction(transactionId: string): Promise<void> {
@@ -784,6 +924,32 @@ export async function softDeleteTransaction(transactionId: string): Promise<void
 
   if (error) throw new Error(`Eliminazione del movimento non riuscita: ${error.message}`);
   if (!data) throw new Error("Il movimento non esiste o è già stato eliminato.");
+}
+
+export async function restoreSoftDeletedTransaction(transactionId: string): Promise<void> {
+  const { data, error } = await getSupabaseClient()
+    .from("transactions")
+    .update({ deleted_at: null })
+    .eq("id", transactionId)
+    .not("deleted_at", "is", null)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw new Error(`Ripristino del movimento non riuscito: ${error.message}`);
+  if (!data) throw new Error("Il movimento non esiste più o non è nel cestino.");
+}
+
+export async function permanentlyDeleteTransaction(transactionId: string): Promise<void> {
+  const { data, error } = await getSupabaseClient()
+    .from("transactions")
+    .delete()
+    .eq("id", transactionId)
+    .not("deleted_at", "is", null)
+    .select("id")
+    .maybeSingle();
+
+  if (error) throw new Error(`Eliminazione definitiva del movimento non riuscita: ${error.message}`);
+  if (!data) throw new Error("Il movimento non esiste più o non è nel cestino.");
 }
 
 function mapAccount(row: AccountRow): Account {

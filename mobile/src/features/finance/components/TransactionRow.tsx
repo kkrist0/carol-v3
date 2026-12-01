@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pencil } from "lucide-react-native";
 import type { Transaction } from "../model";
 import { formatMoney, formatTransactionDate } from "../format";
 
@@ -7,6 +8,7 @@ interface TransactionRowProps {
   currency: string;
   accountName?: string;
   categoryName?: string;
+  onEdit?: () => void;
   onDelete?: () => void;
   disabled?: boolean;
 }
@@ -16,6 +18,7 @@ export function TransactionRow({
   currency,
   accountName,
   categoryName,
+  onEdit,
   onDelete,
   disabled = false,
 }: TransactionRowProps) {
@@ -36,6 +39,17 @@ export function TransactionRow({
       <Text style={[styles.amount, income ? styles.income : styles.expense]}>
         {income ? "+" : "−"}{formatMoney(transaction.importo, currency)}
       </Text>
+      {onEdit ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Modifica ${title}`}
+          disabled={disabled}
+          onPress={onEdit}
+          style={({ pressed }) => [styles.actionButton, pressed && styles.pressed, disabled && styles.disabled]}
+        >
+          <Pencil size={14} color="#AAB5C7" />
+        </Pressable>
+      ) : null}
       {onDelete && (
         <Pressable
           accessibilityRole="button"
@@ -103,6 +117,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: 8,
     marginLeft: 2,
+  },
+  actionButton: {
+    width: 30,
+    height: 30,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 8,
   },
   deleteText: {
     color: "#8491A7",

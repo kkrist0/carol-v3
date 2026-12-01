@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFinance } from "./FinanceProvider";
 import { currencyForState, formatMoney, todayISO } from "./format";
@@ -17,16 +17,11 @@ export function BudgetScreen() {
         .sort((left, right) => left.ordine - right.ordine),
     [state?.categories],
   );
-  const selectedCategory = expenseCategories.find((category) => category.id === categoryId);
-
-  useEffect(() => {
-    if (!expenseCategories.some((category) => category.id === categoryId)) {
-      setCategoryId(expenseCategories[0]?.id ?? "");
-      setSubcategory("");
-    } else if (subcategory && !selectedCategory?.sottocategorie.includes(subcategory)) {
-      setSubcategory("");
-    }
-  }, [categoryId, expenseCategories, selectedCategory, subcategory]);
+  const selectedCategory =
+    expenseCategories.find((category) => category.id === categoryId) ?? expenseCategories[0];
+  const selectedCategoryId = selectedCategory?.id ?? "";
+  const selectedSubcategory =
+    selectedCategory?.sottocategorie.includes(subcategory) ? subcategory : "";
 
   if (!state) return null;
   const currentState = state;
@@ -50,13 +45,13 @@ export function BudgetScreen() {
     }
 
     setFormError("");
-    const budgetId = subcategory
-      ? `${selectedCategory.id}::${subcategory}`
+    const budgetId = selectedSubcategory
+      ? `${selectedCategory.id}::${selectedSubcategory}`
       : selectedCategory.id;
     const saved = await saveBudget(
       budgetId,
       selectedCategory.id,
-      subcategory,
+      selectedSubcategory,
       parsedLimit,
       Object.prototype.hasOwnProperty.call(currentState.budgets, budgetId),
     );
@@ -67,8 +62,8 @@ export function BudgetScreen() {
     <ScrollView contentContainerStyle={styles.page}>
       <View style={styles.heading}>
         <View>
-          <Text style={styles.eyebrow}>CONTROLLO SPESE</Text>
-          <Text style={styles.title}>Budget mensili</Text>
+          <Text style={styles.eyebrow}>BUDGET MENSILI</Text>
+          <Text style={styles.title}>Limiti sotto controllo</Text>
           <Text style={styles.caption}>Spesa del mese · {monthLabel}</Text>
         </View>
       </View>
@@ -82,7 +77,7 @@ export function BudgetScreen() {
                 <Pressable
                   key={category.id}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: categoryId === category.id }}
+                  accessibilityState={{ selected: selectedCategoryId === category.id }}
                   onPress={() => {
                     setCategoryId(category.id);
                     setSubcategory("");
@@ -90,11 +85,11 @@ export function BudgetScreen() {
                   }}
                   style={[
                     styles.categoryChoice,
-                    categoryId === category.id && styles.categoryChoiceActive,
+                    selectedCategoryId === category.id && styles.categoryChoiceActive,
                   ]}
                 >
                   <Text style={styles.choiceIcon}>{category.icona}</Text>
-                  <Text style={[styles.choiceName, categoryId === category.id && styles.choiceNameActive]}>
+                  <Text style={[styles.choiceName, selectedCategoryId === category.id && styles.choiceNameActive]}>
                     {category.nome}
                   </Text>
                 </Pressable>
@@ -105,9 +100,9 @@ export function BudgetScreen() {
               <View style={styles.subcategoryOptions}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ selected: !subcategory }}
+                  accessibilityState={{ selected: !selectedSubcategory }}
                   onPress={() => setSubcategory("")}
-                  style={[styles.subcategoryChoice, !subcategory && styles.subcategoryChoiceActive]}
+                  style={[styles.subcategoryChoice, !selectedSubcategory && styles.subcategoryChoiceActive]}
                 >
                   <Text style={styles.subcategoryChoiceText}>Tutta la categoria</Text>
                 </Pressable>
@@ -115,11 +110,11 @@ export function BudgetScreen() {
                   <Pressable
                     key={item}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: subcategory === item }}
+                    accessibilityState={{ selected: selectedSubcategory === item }}
                     onPress={() => setSubcategory(item)}
                     style={[
                       styles.subcategoryChoice,
-                      subcategory === item && styles.subcategoryChoiceActive,
+                      selectedSubcategory === item && styles.subcategoryChoiceActive,
                     ]}
                   >
                     <Text style={styles.subcategoryChoiceText}>{item}</Text>

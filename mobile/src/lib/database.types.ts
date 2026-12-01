@@ -123,6 +123,66 @@ type CreditRow = {
   updated_at: string;
 };
 
+type TripRow = {
+  user_id: string;
+  id: string;
+  name: string;
+  country: string;
+  city: string;
+  latitude: number | null;
+  longitude: number | null;
+  start_date: string;
+  end_date: string;
+  people: number;
+  budget: number;
+  currency: string;
+  icon: string;
+  color: string;
+  cover_url: string;
+  photos: Json;
+  description: string;
+  note: string;
+  sync_finance: boolean;
+  extra: Json;
+  created_at: string;
+  updated_at: string;
+};
+
+type TripExpenseRow = {
+  user_id: string;
+  id: string;
+  trip_id: string;
+  expense_date: string;
+  category: string;
+  amount: number;
+  description: string;
+  payment_method: string;
+  account_id: string | null;
+  note: string;
+  receipt_url: string;
+  extra: Json;
+  created_at: string;
+  updated_at: string;
+};
+
+type TravelWishlistRow = {
+  user_id: string;
+  id: string;
+  name: string;
+  country: string;
+  city: string;
+  latitude: number | null;
+  longitude: number | null;
+  priority: "alta" | "media" | "bassa";
+  estimated_cost: number;
+  note: string;
+  link: string;
+  photo_url: string;
+  extra: Json;
+  created_at: string;
+  updated_at: string;
+};
+
 export interface Database {
   public: {
     Tables: {
@@ -241,6 +301,30 @@ export interface Database {
         },
         Partial<CreditRow>
       >;
+      trips: TableDefinition<
+        TripRow,
+        Omit<TripRow, "created_at" | "updated_at"> & {
+          created_at?: string;
+          updated_at?: string;
+        },
+        Partial<TripRow>
+      >;
+      trip_expenses: TableDefinition<
+        TripExpenseRow,
+        Omit<TripExpenseRow, "created_at" | "updated_at"> & {
+          created_at?: string;
+          updated_at?: string;
+        },
+        Partial<TripExpenseRow>
+      >;
+      travel_wishlist: TableDefinition<
+        TravelWishlistRow,
+        Omit<TravelWishlistRow, "created_at" | "updated_at"> & {
+          created_at?: string;
+          updated_at?: string;
+        },
+        Partial<TravelWishlistRow>
+      >;
     };
     Views: Record<string, never>;
     Functions: {
@@ -333,6 +417,10 @@ export interface Database {
         Args: { p_credit: Json };
         Returns: undefined;
       };
+      save_my_credits: {
+        Args: { p_credits: Json };
+        Returns: undefined;
+      };
       delete_my_credit: {
         Args: { p_credit_id: string };
         Returns: undefined;
@@ -346,6 +434,18 @@ export interface Database {
           p_income_transaction_id: string;
           p_rounding_transaction_id: string;
         };
+        Returns: undefined;
+      };
+      save_my_trip_expense: {
+        Args: { p_expense: Json; p_transaction_id: string };
+        Returns: undefined;
+      };
+      delete_my_trip_expense: {
+        Args: { p_expense_id: string };
+        Returns: undefined;
+      };
+      delete_my_trip: {
+        Args: { p_trip_id: string };
         Returns: undefined;
       };
     };

@@ -1,6 +1,7 @@
 import type { Json } from "../../lib/database.types";
 
 export type JsonRecord = { [key: string]: Json | undefined };
+export type TransactionType = "spesa" | "entrata" | "trasferimento";
 
 export interface Account extends JsonRecord {
   id: string;
@@ -23,6 +24,7 @@ export interface Transaction extends JsonRecord {
   tipo: string;
   importo: number;
   categoria: string | null;
+  contoDest?: string | null;
   categoriaNome?: string;
   sottocategoria: string;
   conto: string;
@@ -65,6 +67,54 @@ export interface Credit extends JsonRecord {
   contoRimborso: string | null;
 }
 
+export interface Trip extends JsonRecord {
+  id: string;
+  nome: string;
+  paese: string;
+  citta: string;
+  lat: number | null;
+  lon: number | null;
+  partenza: string;
+  ritorno: string;
+  persone: number;
+  budget: number;
+  valuta: string;
+  icona: string;
+  colore: string;
+  cover: string;
+  foto: string[];
+  descrizione: string;
+  note: string;
+  syncFinanza: boolean;
+}
+
+export interface TripExpense extends JsonRecord {
+  id: string;
+  tripId: string;
+  data: string;
+  categoria: string;
+  importo: number;
+  descrizione: string;
+  metodo: string;
+  conto: string;
+  note: string;
+  ricevuta: string;
+}
+
+export interface WishlistItem extends JsonRecord {
+  id: string;
+  nome: string;
+  paese: string;
+  citta: string;
+  lat: number | null;
+  lon: number | null;
+  priorita: "alta" | "media" | "bassa";
+  costo: number;
+  note: string;
+  link: string;
+  foto: string;
+}
+
 export type RecurringFrequency = "weekly" | "every28Days" | "monthly" | "quarterly" | "yearly";
 
 export interface RecurringPayment extends JsonRecord {
@@ -93,9 +143,9 @@ export interface FinanceState extends JsonRecord {
   goals: SavingsGoal[];
   recurringPayments: RecurringPayment[];
   credits: Credit[];
-  trips: Json[];
-  tripExpenses: Json[];
-  wishlist: Json[];
+  trips: Trip[];
+  tripExpenses: TripExpense[];
+  wishlist: WishlistItem[];
   jobs: Json[];
   salaryEvents: Json[];
   assets: Json[];
@@ -241,9 +291,9 @@ export function normalizeFinanceState(value: Json | null): FinanceState {
       defaults.recurringPayments,
     ),
     credits: normalizeCredits(value.credits, defaults.credits),
-    trips: arrayOrDefault(value.trips, defaults.trips, "viaggi"),
-    tripExpenses: arrayOrDefault(value.tripExpenses, defaults.tripExpenses, "spese di viaggio"),
-    wishlist: arrayOrDefault(value.wishlist, defaults.wishlist, "wishlist"),
+    trips: normalizeTrips(value.trips, defaults.trips),
+    tripExpenses: normalizeTripExpenses(value.tripExpenses, defaults.tripExpenses),
+    wishlist: normalizeWishlist(value.wishlist, defaults.wishlist),
     jobs: arrayOrDefault(value.jobs, defaults.jobs, "lavori"),
     salaryEvents: arrayOrDefault(value.salaryEvents, defaults.salaryEvents, "eventi retributivi"),
     assets: arrayOrDefault(value.assets, defaults.assets, "strumenti finanziari"),
@@ -395,6 +445,165 @@ function normalizeCredits(value: Json | undefined, fallback: Credit[]): Credit[]
   });
 }
 
+function normalizeTrips(value: Json | undefined, fallback: Trip[]): Trip[] {
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value)) throw new Error("La lista dei viaggi dell’account non è valida.");
+
+  return value.map((raw, index) => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.id !== "string" ||
+      typeof raw.nome !== "string" ||
+      !raw.nome.trim() ||
+      typeof raw.paese !== "string" ||
+      !raw.paese.trim() ||
+      typeof raw.partenza !== "string" ||
+      !isValidIsoDate(raw.partenza) ||
+      typeof raw.ritorno !== "string" ||
+      !isValidIsoDate(raw.ritorno) ||
+      raw.ritorno < raw.partenza
+    ) {
+      throw new Error(`Il viaggio ${index + 1} non ha un formato valido.`);
+    }
+
+    const lat = nullableFiniteNumber(raw.lat);
+    const lon = nullableFiniteNumber(raw.lon);
+    const people = raw.persone ?? 1;
+    const budget = raw.budget ?? 0;
+    const photos = raw.foto ?? [];
+    if (
+      lat === undefined ||
+      lon === undefined ||
+      ((lat === null) !== (lon === null)) ||
+      (lat !== null && (lat < -90 || lat > 90)) ||
+      (lon !== null && (lon < -180 || lon > 180)) ||
+      typeof people !== "number" ||
+      !Number.isInteger(people) ||
+      people < 1 ||
+      typeof budget !== "number" ||
+      !Number.isFinite(budget) ||
+      budget < 0 ||
+      !Array.isArray(photos) ||
+      !photos.every((photo) => typeof photo === "string")
+    ) {
+      throw new Error(`I dettagli del viaggio ${index + 1} non sono validi.`);
+    }
+
+    return {
+      ...raw,
+      id: raw.id,
+      nome: raw.nome.trim(),
+      paese: raw.paese.trim(),
+      citta: typeof raw.citta === "string" ? raw.citta : "",
+      lat,
+      lon,
+      partenza: raw.partenza,
+      ritorno: raw.ritorno,
+      persone: people,
+      budget,
+      valuta: typeof raw.valuta === "string" ? raw.valuta : "EUR",
+      icona: typeof raw.icona === "string" ? raw.icona : "✈️",
+      colore: typeof raw.colore === "string" ? raw.colore : "#8B9DF9",
+      cover: typeof raw.cover === "string" ? raw.cover : "",
+      foto: photos,
+      descrizione: typeof raw.descrizione === "string" ? raw.descrizione : "",
+      note: typeof raw.note === "string" ? raw.note : "",
+      syncFinanza: raw.syncFinanza === true,
+    };
+  });
+}
+
+function normalizeTripExpenses(
+  value: Json | undefined,
+  fallback: TripExpense[],
+): TripExpense[] {
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value)) {
+    throw new Error("La lista delle spese di viaggio dell’account non è valida.");
+  }
+
+  return value.map((raw, index) => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.id !== "string" ||
+      typeof raw.tripId !== "string" ||
+      typeof raw.data !== "string" ||
+      !isValidIsoDate(raw.data) ||
+      typeof raw.importo !== "number" ||
+      !Number.isFinite(raw.importo) ||
+      raw.importo <= 0
+    ) {
+      throw new Error(`La spesa di viaggio ${index + 1} non ha un formato valido.`);
+    }
+    return {
+      ...raw,
+      id: raw.id,
+      tripId: raw.tripId,
+      data: raw.data,
+      categoria: typeof raw.categoria === "string" ? raw.categoria : "altro",
+      importo: raw.importo,
+      descrizione: typeof raw.descrizione === "string" ? raw.descrizione : "",
+      metodo: typeof raw.metodo === "string" ? raw.metodo : "",
+      conto: typeof raw.conto === "string" ? raw.conto : "",
+      note: typeof raw.note === "string" ? raw.note : "",
+      ricevuta: typeof raw.ricevuta === "string" ? raw.ricevuta : "",
+    };
+  });
+}
+
+function normalizeWishlist(value: Json | undefined, fallback: WishlistItem[]): WishlistItem[] {
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value)) throw new Error("La wishlist dell’account non è valida.");
+
+  return value.map((raw, index) => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.id !== "string" ||
+      typeof raw.nome !== "string" ||
+      !raw.nome.trim() ||
+      typeof raw.paese !== "string" ||
+      !raw.paese.trim()
+    ) {
+      throw new Error(`Il luogo della wishlist ${index + 1} non ha un formato valido.`);
+    }
+    const lat = nullableFiniteNumber(raw.lat);
+    const lon = nullableFiniteNumber(raw.lon);
+    const cost = raw.costo ?? 0;
+    if (
+      lat === undefined ||
+      lon === undefined ||
+      ((lat === null) !== (lon === null)) ||
+      (lat !== null && (lat < -90 || lat > 90)) ||
+      (lon !== null && (lon < -180 || lon > 180)) ||
+      typeof cost !== "number" ||
+      !Number.isFinite(cost) ||
+      cost < 0
+    ) {
+      throw new Error(`I dettagli del luogo ${index + 1} non sono validi.`);
+    }
+    const priority = raw.priorita;
+    return {
+      ...raw,
+      id: raw.id,
+      nome: raw.nome.trim(),
+      paese: raw.paese.trim(),
+      citta: typeof raw.citta === "string" ? raw.citta : "",
+      lat,
+      lon,
+      priorita: priority === "alta" || priority === "bassa" ? priority : "media",
+      costo: cost,
+      note: typeof raw.note === "string" ? raw.note : "",
+      link: typeof raw.link === "string" ? raw.link : "",
+      foto: typeof raw.foto === "string" ? raw.foto : "",
+    };
+  });
+}
+
+function nullableFiniteNumber(value: Json | undefined): number | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
 function normalizeCategories(value: Json | undefined, fallback: Category[]): Category[] {
   if (value === undefined) return fallback;
   if (!Array.isArray(value)) throw new Error("La lista delle categorie dell’account non è valida.");
@@ -508,5 +717,9 @@ export function createCategoryId(): string {
 }
 
 export function createCreditId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+export function createTripId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
